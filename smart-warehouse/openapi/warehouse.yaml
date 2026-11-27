@@ -1,0 +1,132 @@
+openapi: 3.0.3
+info:
+  title: Warehouse Service API
+  version: 1.0.0
+  description: Master of products, prices, stock and reservations. All endpoints require a Bearer token.
+servers:
+  - url: http://127.0.0.1:8002
+security:
+  - bearerAuth: []
+paths:
+  /products:
+    get:
+      summary: List products with stock
+      operationId: listProducts
+      responses:
+        '200':
+          description: Products
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Product' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /products/{id}:
+    get:
+      summary: Get a product
+      operationId: getProduct
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Product
+          content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /reservations:
+    post:
+      summary: Reserve goods for an order
+      description: |
+        Idempotent per (orderId, productId): a repeated call returns the existing live reservation with 200
+        (makes client retries after a timeout safe). Not enough stock -> 409 and nothing changes.
+      operationId: createReservation
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReservationRequest' } } }
+      responses:
+        '201':
+          description: Reservation created
+          content: { application/json: { schema: { $ref: '#/components/schemas/Reservation' } } }
+        '200':
+          description: Replay of an existing live reservation
+          content: { application/json: { schema: { $ref: '#/components/schemas/Reservation' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Insufficient stock
+          content: { application/json: { schema: { $ref: '#/components/schemas/InsufficientStock' } } }
+  /reservations/{id}/release:
+    post:
+      summary: Release a reservation (compensation) - returns goods to available stock
+      operationId: releaseReservation
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Reservation is RELEASED (idempotent)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Reservation' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /reservations/{id}/confirm:
+    post:
+      summary: Confirm a reservation - goods leave the warehouse (stock is deducted)
+      operationId: confirmReservation
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Reservation is CONFIRMED (idempotent)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Reservation' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+  schemas:
+    Product:
+      type: object
+      required: [id, name, price, quantity, reserved, available]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        price: { type: number }
+        quantity: { type: integer, description: Physically on hand }
+        reserved: { type: integer }
+        available: { type: integer, description: quantity - reserved }
+    ReservationRequest:
+      type: object
+      required: [orderId, productId, quantity]
+      properties:
+        orderId: { type: integer, minimum: 1 }
+        productId: { type: integer, minimum: 1 }
+        quantity: { type: integer, minimum: 1 }
+    Reservation:
+      type: object
+      required: [id, orderId, productId, productName, price, quantity, status]
+      properties:
+        id: { type: integer }
+        orderId: { type: integer }
+        productId: { type: integer }
+        productName: { type: string }
+        price: { type: number }
+        quantity: { type: integer }
+        status: { type: string, enum: [RESERVED, CONFIRMED, RELEASED] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
+    InsufficientStock:
+      allOf:
+        - { $ref: '#/components/schemas/Error' }
+        - type: object
+          properties:
+            productId: { type: integer }
+            requested: { type: integer }
+            available: { type: integer }
+  responses:
+    BadRequest: { description: Invalid data, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: Missing or invalid token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Conflict: { description: Reservation state does not allow the operation, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

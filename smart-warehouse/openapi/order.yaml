@@ -1,0 +1,156 @@
+openapi: 3.0.3
+info:
+  title: Order Service API
+  version: 1.0.0
+  description: Master of orders. Reserves goods in Warehouse Service synchronously (REST).
+servers:
+  - url: http://127.0.0.1:8001
+paths:
+  /orders:
+    post:
+      summary: Create an order (reserves every line in Warehouse)
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderRequest' }
+      responses:
+        '201':
+          description: Order created. status is CONFIRMED (all lines reserved) or REJECTED (not enough stock / unknown product).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/WarehouseUnavailable' }
+    get:
+      summary: List orders
+      operationId: listOrders
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/OrderStatus' } }
+        - { name: customerId, in: query, required: false, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /orders/{id}:
+    get:
+      summary: Get an order by id
+      operationId: getOrder
+      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /orders/{id}/status:
+    put:
+      summary: Change order status (manual transitions only)
+      description: |
+        Allowed: CONFIRMED -> DELIVERED (confirms reservations, stock is deducted) and CREATED/CONFIRMED -> CANCELLED (same as /cancel).
+        CONFIRMED and REJECTED are set only by the integration logic. Other transitions return 409.
+      operationId: changeStatus
+      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StatusRequest' }
+      responses:
+        '200':
+          description: Updated order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/WarehouseUnavailable' }
+  /orders/{id}/cancel:
+    put:
+      summary: Cancel an order (compensation - releases reservations)
+      operationId: cancelOrder
+      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+      responses:
+        '200':
+          description: Cancelled order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/WarehouseUnavailable' }
+components:
+  parameters:
+    OrderId: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [CREATED, CONFIRMED, REJECTED, CANCELLED, DELIVERED]
+    OrderItemRequest:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: integer, minimum: 1, example: 2 }
+        quantity: { type: integer, minimum: 1, example: 5 }
+    OrderRequest:
+      type: object
+      required: [customerId, items]
+      properties:
+        customerId: { type: integer, minimum: 1, example: 1 }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/OrderItemRequest' }
+    OrderItem:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: integer }
+        productName: { type: string, nullable: true }
+        price: { type: number, nullable: true, description: Snapshot of the price from Warehouse }
+        quantity: { type: integer }
+        reservationId: { type: integer, nullable: true }
+    Order:
+      type: object
+      required: [id, customerId, status, totalAmount, items]
+      properties:
+        id: { type: integer }
+        customerId: { type: integer }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        totalAmount: { type: number }
+        rejectReason: { type: string, nullable: true }
+        compensationPending: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        items: { type: array, items: { $ref: '#/components/schemas/OrderItem' } }
+    StatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/OrderStatus' }
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, example: VALIDATION_ERROR }
+        message: { type: string }
+        details: { type: array, items: { type: string } }
+  responses:
+    BadRequest:
+      description: Invalid input data
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Order not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: Transition not allowed from the current status
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    WarehouseUnavailable:
+      description: Warehouse timed out / circuit breaker open. Body contains orderId.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

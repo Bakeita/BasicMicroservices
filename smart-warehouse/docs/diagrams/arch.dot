@@ -1,0 +1,14 @@
+digraph G { rankdir=LR; fontname="Helvetica"; node [fontname="Helvetica", fontsize=11]; edge [fontname="Helvetica", fontsize=10];
+ client [label="Client\n(Postman / curl)", shape=box, style="rounded,filled", fillcolor="#e2e8f0"];
+ subgraph cluster_o { label="Order Service :8001\nmaster of ORDERS"; style="rounded,filled"; fillcolor="#eef2ff"; color="#4f46e5";
+   oapi [label="REST API\n/orders ...", shape=box, style=filled, fillcolor=white];
+   ologic [label="Order logic\n+ Warehouse client\n(timeout, retry, circuit breaker)", shape=box, style=filled, fillcolor=white];
+   odb [label="orders_db\ncustomers, orders,\norder_items,\nintegration_log, audit_log", shape=cylinder, style=filled, fillcolor="#c7d2fe"]; }
+ subgraph cluster_w { label="Warehouse Service :8002\nmaster of PRODUCTS, PRICES, STOCK, RESERVES"; style="rounded,filled"; fillcolor="#f0fdfa"; color="#0d9488";
+   wapi [label="REST API\n/products, /reservations ...\n(Bearer token check)", shape=box, style=filled, fillcolor=white];
+   wdb [label="warehouse_db\nproducts, reservations,\nstock_log, audit_log", shape=cylinder, style=filled, fillcolor="#99f6e4"]; }
+ client -> oapi [label="HTTP/REST"];
+ oapi -> ologic; ologic -> odb [label="SQL (own DB)"];
+ ologic -> wapi [label="SYNC HTTP/REST (Bearer + X-Correlation-Id)\nPOST /reservations (per line)\nPOST /reservations/{id}/release (compensation)\nPOST /reservations/{id}/confirm (on DELIVERED)", color="#d9731a", fontcolor="#d9731a"];
+ wapi -> wdb [label="SQL (own DB)"];
+}
